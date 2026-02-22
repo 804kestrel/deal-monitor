@@ -23,6 +23,14 @@ except ImportError:
     print("Error: requests or BeautifulSoup4 not installed", file=sys.stderr)
     sys.exit(1)
 
+try:
+    from deal_cleaner import clean_product, compress_json_cache
+except ImportError:
+    def clean_product(p, platform='amazon'):
+        return p
+    def compress_json_cache(data):
+        return json.dumps(data, separators=(',', ':'))
+
 WORKSPACE = Path.home() / '.openclaw' / 'workspace'
 CACHE_DIR = WORKSPACE / 'amazon_scrape_cache'
 CACHE_DIR.mkdir(exist_ok=True)
@@ -112,7 +120,7 @@ def scrape_query(query, max_price=None):
         return []
 
 def append_cache(query, products):
-    """Append products to hourly cache file."""
+    """Append products to hourly cache file (cleaned, compact format)."""
     cache_file = CACHE_DIR / f"{datetime.now().strftime('%Y-%m-%d_%H')}.json"
     
     data = []
@@ -122,14 +130,19 @@ def append_cache(query, products):
         except:
             data = []
     
-    # Add new products (dedup by ASIN)
-    existing_asins = {p['asin'] for p in data}
+    # Add new products (dedup by ASIN), cleaned
+    existing_asins = {p.get('asin', p.get('sku', '')) for p in data}
     for p in products:
-        if p['asin'] not in existing_asins:
-            data.append(p)
-            existing_asins.add(p['asin'])
+        asin = p.get('asin', '')
+        if asin not in existing_asins:
+            # Clean product before cache
+            cleaned = clean_product(p, 'amazon')
+            data.append(cleaned)
+            existing_asins.add(asin)
     
-    cache_file.write_text(json.dumps(data, indent=2))
+    # Write compact JSON (no whitespace, reduces token usage)
+    cache_file.write_text(compress_json_cache(data))
+    print(f"[{datetime.now().isoformat()}] Cached {len(data)} products to {cache_file.name}", file=sys.stderr)
 
 def main():
     parser = argparse.ArgumentParser(description='Amazon background scraper')
